@@ -33,6 +33,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import android.text.Selection
+import android.text.Spannable
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -371,7 +373,7 @@ class ScreenCaptureService : Service() {
                 android.widget.Toast.makeText(this@ScreenCaptureService, "Text copied", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
-        val select = Button(this).apply { this.text = "Select all"; setOnClickListener { content.requestFocus(); content.selectAll() } }
+        val select = Button(this).apply { this.text = "Select all"; setOnClickListener { content.requestFocus(); (content.text as? Spannable)?.let { Selection.selectAll(it) } } }
         val done = Button(this).apply { this.text = "Done"; setOnClickListener { removeResultPanel() } }
         actions.addView(copy, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(select, LinearLayout.LayoutParams(0, dp(48), 1f))
