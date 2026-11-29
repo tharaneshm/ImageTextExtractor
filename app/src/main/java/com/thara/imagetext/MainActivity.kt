@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var copyButton: Button
     private lateinit var selectAllButton: Button
+    private lateinit var stopCaptureButton: Button
 
     companion object {
         const val ACTION_OCR_RESULT = "com.thara.imagetext.OCR_RESULT"
@@ -54,22 +55,22 @@ class MainActivity : Activity() {
     }
 
     private fun createScreen() {
-        val page = ScrollView(this).apply { setBackgroundColor(0xFFF7F8FA.toInt()); isFillViewport = true }
+        val page = ScrollView(this).apply { setBackgroundColor(0xFFF4F5FB.toInt()); isFillViewport = true }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(24), dp(20), dp(28)) }
         val title = TextView(this).apply {
-            text = "Image Text Extractor"; textSize = 25f; setTextColor(0xFF172033.toInt())
+            text = "Image Text Extractor"; textSize = 27f; setTextColor(0xFF18213A.toInt())
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
-            text = "Share an image or capture text from any screen."; textSize = 14f; setTextColor(0xFF667085.toInt())
+            text = "Extract text from images or anything on your screen."; textSize = 14f; setTextColor(0xFF667085.toInt())
         }
         val captureButton = Button(this).apply {
-            text = "Capture text from screen"
+            text = "Start floating OCR"
             setOnClickListener { beginCaptureFlow() }
         }
         imagePreview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER; adjustViewBounds = true
-            visibility = View.GONE; setBackgroundColor(0xFFE9EDF3.toInt())
+            visibility = View.GONE; setBackgroundColor(0xFFE8EAF6.toInt())
         }
         statusText = TextView(this).apply {
             text = "Share an image or tap Capture text from screen."
@@ -83,7 +84,7 @@ class MainActivity : Activity() {
         resultText = TextView(this).apply {
             text = "Your extracted text will appear here."; textSize = 16f
             setTextColor(0xFF172033.toInt()); setTextIsSelectable(true)
-            setPadding(dp(14), dp(14), dp(14), dp(14)); setBackgroundColor(0xFFFFFFFF.toInt())
+            setPadding(dp(16), dp(16), dp(16), dp(16)); setBackgroundColor(0xFFFFFFFF.toInt()); elevation = dp(2).toFloat()
             minHeight = dp(180); gravity = Gravity.TOP or Gravity.START
         }
         copyButton = Button(this).apply { text = "Copy"; isEnabled = false; setOnClickListener { copyText() } }
@@ -97,6 +98,16 @@ class MainActivity : Activity() {
                         android.text.Selection.setSelection(it, 0, length)
                     }
                 }
+            }
+        }
+        stopCaptureButton = Button(this).apply {
+            text = "Disable floating OCR"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, ScreenCaptureService::class.java).apply {
+                    action = ScreenCaptureService.ACTION_STOP_CAPTURE
+                })
+                statusText.text = "Floating OCR has been disabled. Tap Start floating OCR to enable it again."
+                Toast.makeText(this@MainActivity, "Floating OCR disabled", Toast.LENGTH_SHORT).show()
             }
         }
         val actions = LinearLayout(this).apply {
@@ -113,6 +124,7 @@ class MainActivity : Activity() {
         content.addView(sectionTitle)
         content.addView(resultText, spacedParams(bottom = 12))
         content.addView(actions)
+        content.addView(stopCaptureButton, spacedParams(top = 10))
         page.addView(content)
         setContentView(page)
     }
@@ -145,8 +157,8 @@ class MainActivity : Activity() {
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
                 else startService(serviceIntent)
-                statusText.text = "Floating OCR button is ready. Open any screen and tap it."
-                Toast.makeText(this, "Floating OCR button is ready", Toast.LENGTH_LONG).show()
+                statusText.text = "Floating OCR is active. Drag the bubble to the bottom X to close it."
+                Toast.makeText(this, "Floating OCR is ready", Toast.LENGTH_LONG).show()
             } else {
                 statusText.text = "Screen capture permission was not granted."
             }
