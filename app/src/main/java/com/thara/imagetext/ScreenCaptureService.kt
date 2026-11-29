@@ -296,22 +296,45 @@ class ScreenCaptureService : Service() {
     private fun runOcr(bitmap: Bitmap) {
         android.widget.Toast.makeText(this, "Extracting selected text…", android.widget.Toast.LENGTH_SHORT).show()
         try {
-            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            val enhanced = enhanceForOcr(bitmap)
+            bitmap.recycle()
+            recognizer.process(InputImage.fromBitmap(enhanced, 0))
                 .addOnSuccessListener { result ->
                     val text = result.text.trim()
-                    bitmap.recycle()
+                    enhanced.recycle()
                     showFloatingBubble()
                     showResultPanel(text)
                 }
                 .addOnFailureListener { error ->
-                    bitmap.recycle()
+                    enhanced.recycle()
                     android.widget.Toast.makeText(this, "OCR failed: ${error.localizedMessage ?: "Try again."}", android.widget.Toast.LENGTH_LONG).show()
                     showFloatingBubble()
                 }
         } catch (error: Exception) {
-            bitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
             showFloatingBubble()
         }
+    }
+
+    private fun enhanceForOcr(source: Bitmap): Bitmap {
+        val factor = if (source.width < 1200 || source.height < 900) 2f else 1.25f
+        val w = (source.width * factor).toInt().coerceAtMost(4096)
+        val h = (source.height * factor).toInt().coerceAtMost(4096)
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val matrix = Matrix().apply { setScale(w / source.width.toFloat(), h / source.height.toFloat()) }
+        canvas.drawBitmap(source, matrix, paint)
+        val pixels = IntArray(w * h)
+        output.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val gray = ((Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100)
+            val adjusted = ((gray - 128) * 1.2f + 128).toInt().coerceIn(0, 255)
+            pixels[i] = Color.rgb(adjusted, adjusted, adjusted)
+        }
+        output.setPixels(pixels, 0, w, 0, 0, w, h)
+        return output
     }
 
     private fun showResultPanel(text: String) {
