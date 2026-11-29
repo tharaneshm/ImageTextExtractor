@@ -122,7 +122,10 @@ class MainActivity : Activity() {
                 val length = resultText.text.length
                 if (length > 0) {
                     resultText.requestFocus()
-                    resultText.setSelection(0, length)
+                    val selectableText = resultText.text as? android.text.Spannable
+                    selectableText?.let {
+                        android.text.Selection.setSelection(it, 0, length)
+                    }
                 }
             }
         }
