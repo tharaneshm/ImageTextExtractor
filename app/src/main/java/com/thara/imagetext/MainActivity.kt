@@ -34,12 +34,17 @@ class MainActivity : Activity() {
     private lateinit var copyButton: Button
     private lateinit var selectAllButton: Button
     private lateinit var stopCaptureButton: Button
+    private lateinit var shareButton: Button
+    private lateinit var themeButton: Button
 
     companion object {
         const val ACTION_OCR_RESULT = "com.thara.imagetext.OCR_RESULT"
         const val EXTRA_OCR_TEXT = "ocr_text"
         private const val REQUEST_OVERLAY = 901
         private const val REQUEST_SCREEN_CAPTURE = 902
+        private const val PREFS = "ocr_settings"
+        private const val PREF_CAPTURE_ACTIVE = "capture_active"
+        private const val PREF_DARK_MODE = "dark_mode"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,10 +60,14 @@ class MainActivity : Activity() {
     }
 
     private fun createScreen() {
-        val page = ScrollView(this).apply { setBackgroundColor(0xFFF4F5FB.toInt()); isFillViewport = true }
+        val dark = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_DARK_MODE, false)
+        val pageColor = if (dark) 0xFF111827.toInt() else 0xFFF4F5FB.toInt()
+        val textColor = if (dark) 0xFFF3F4F6.toInt() else 0xFF18213A.toInt()
+        val cardColor = if (dark) 0xFF1F2937.toInt() else 0xFFFFFFFF.toInt()
+        val page = ScrollView(this).apply { setBackgroundColor(pageColor); isFillViewport = true }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(24), dp(20), dp(28)) }
         val title = TextView(this).apply {
-            text = "Image Text Extractor"; textSize = 27f; setTextColor(0xFF18213A.toInt())
+            text = "Image Text Extractor"; textSize = 27f; setTextColor(textColor)
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
@@ -83,8 +92,8 @@ class MainActivity : Activity() {
         }
         resultText = TextView(this).apply {
             text = "Your extracted text will appear here."; textSize = 16f
-            setTextColor(0xFF172033.toInt()); setTextIsSelectable(true)
-            setPadding(dp(16), dp(16), dp(16), dp(16)); setBackgroundColor(0xFFFFFFFF.toInt()); elevation = dp(2).toFloat()
+            setTextColor(textColor); setTextIsSelectable(true)
+            setPadding(dp(16), dp(16), dp(16), dp(16)); setBackgroundColor(cardColor); elevation = dp(2).toFloat()
             minHeight = dp(180); gravity = Gravity.TOP or Gravity.START
         }
         copyButton = Button(this).apply { text = "Copy"; isEnabled = false; setOnClickListener { copyText() } }
@@ -98,6 +107,17 @@ class MainActivity : Activity() {
                         android.text.Selection.setSelection(it, 0, length)
                     }
                 }
+            }
+        }
+        shareButton = Button(this).apply {
+            text = "Share text"; isEnabled = false
+            setOnClickListener { shareExtractedText() }
+        }
+        themeButton = Button(this).apply {
+            text = if (dark) "Switch to light theme" else "Switch to dark theme"
+            setOnClickListener {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_DARK_MODE, !dark).apply()
+                recreate()
             }
         }
         stopCaptureButton = Button(this).apply {
@@ -124,12 +144,20 @@ class MainActivity : Activity() {
         content.addView(sectionTitle)
         content.addView(resultText, spacedParams(bottom = 12))
         content.addView(actions)
-        content.addView(stopCaptureButton, spacedParams(top = 10))
+        content.addView(shareButton, spacedParams(top = 8))
+        content.addView(themeButton, spacedParams(top = 8))
+        content.addView(stopCaptureButton, spacedParams(top = 8))
         page.addView(content)
         setContentView(page)
     }
 
     private fun beginCaptureFlow() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(PREF_CAPTURE_ACTIVE, false)) {
+            startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_SHOW_BUBBLE))
+            statusText.text = "Floating OCR bubble restored."
+            return
+        }
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Allow display over other apps to use the floating OCR button.", Toast.LENGTH_LONG).show()
             startActivityForResult(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), REQUEST_OVERLAY)
@@ -200,7 +228,7 @@ class MainActivity : Activity() {
             contentResolver.openInputStream(uri)?.use { imagePreview.setImageBitmap(BitmapFactory.decodeStream(it)) }
             imagePreview.visibility = View.VISIBLE
         } catch (_: Exception) { imagePreview.visibility = View.GONE }
-        resultText.text = ""; copyButton.isEnabled = false; selectAllButton.isEnabled = false
+        resultText.text = ""; copyButton.isEnabled = false; selectAllButton.isEnabled = false; shareButton.isEnabled = false
         statusText.text = "Reading image..."; progressBar.visibility = View.VISIBLE
         try {
             recognizer.process(InputImage.fromFilePath(this, uri))
@@ -218,6 +246,7 @@ class MainActivity : Activity() {
     private fun showExtractedText(extracted: String) {
         progressBar.visibility = View.GONE
         resultText.text = extracted
+        shareButton.isEnabled = extracted.isNotBlank()
         if (extracted.isBlank()) {
             statusText.text = "No readable text found in the selected area."
             copyButton.isEnabled = false; selectAllButton.isEnabled = false
@@ -225,6 +254,13 @@ class MainActivity : Activity() {
             statusText.text = "Text extracted successfully."
             copyButton.isEnabled = true; selectAllButton.isEnabled = true
         }
+    }
+
+    private fun shareExtractedText() {
+        val value = resultText.text.toString()
+        if (value.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, value) }
+        startActivity(Intent.createChooser(send, "Share extracted text"))
     }
 
     private fun copyText() {
