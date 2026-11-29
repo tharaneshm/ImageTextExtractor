@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -31,6 +33,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.graphics.Typeface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -54,6 +60,7 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var bubble: TextView? = null
     private var selectionView: SelectionOverlayView? = null
+    private var resultPanel: View? = null
     private var screenWidth = 0
     private var screenHeight = 0
     private var density = 1
@@ -131,7 +138,7 @@ class ScreenCaptureService : Service() {
         return builder
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Image Text Extractor is ready")
-            .setContentText("Tap the floating OCR bubble to select text on screen.")
+            .setContentText("Floating OCR stays active until you press Stop.")
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
             .build()
@@ -197,7 +204,6 @@ class ScreenCaptureService : Service() {
         val overlay = SelectionOverlayView(this) { selection ->
             selectionView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
             selectionView = null
-            removeBubble()
             mainHandler.postDelayed({ captureSelectedArea(selection) }, 350)
         }
         val params = WindowManager.LayoutParams(
@@ -294,13 +300,8 @@ class ScreenCaptureService : Service() {
                 .addOnSuccessListener { result ->
                     val text = result.text.trim()
                     bitmap.recycle()
-                    val resultIntent = Intent(this, MainActivity::class.java).apply {
-                        action = MainActivity.ACTION_OCR_RESULT
-                        putExtra(MainActivity.EXTRA_OCR_TEXT, text)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    startActivity(resultIntent)
-                    stopSelf()
+                    showFloatingBubble()
+                    showResultPanel(text)
                 }
                 .addOnFailureListener { error ->
                     bitmap.recycle()
@@ -313,6 +314,62 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun showResultPanel(text: String) {
+        removeResultPanel()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.WHITE)
+            elevation = dp(18).toFloat()
+        }
+        val heading = TextView(this).apply {
+            this.text = "Extracted text"
+            textSize = 18f
+            setTextColor(Color.rgb(25, 35, 52))
+            setTypeface(null, Typeface.BOLD)
+        }
+        val scroll = ScrollView(this)
+        val content = TextView(this).apply {
+            this.text = if (text.isBlank()) "No readable text found. Try a larger or clearer area." else text
+            textSize = 16f
+            setTextColor(Color.rgb(25, 35, 52))
+            setTextIsSelectable(true)
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        scroll.addView(content)
+        root.addView(heading)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val copy = Button(this).apply {
+            this.text = "Copy"
+            isEnabled = text.isNotBlank()
+            setOnClickListener {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Extracted text", text))
+                android.widget.Toast.makeText(this@ScreenCaptureService, "Text copied", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        val select = Button(this).apply { this.text = "Select all"; setOnClickListener { content.requestFocus(); content.selectAll() } }
+        val done = Button(this).apply { this.text = "Done"; setOnClickListener { removeResultPanel() } }
+        actions.addView(copy, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(select, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(done, LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(actions)
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels - dp(28)).coerceAtLeast(dp(260)),
+            (resources.displayMetrics.heightPixels * 0.62f).toInt(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        resultPanel = root
+        try { windowManager.addView(root, params) } catch (_: Exception) { resultPanel = null }
+    }
+
+    private fun removeResultPanel() {
+        resultPanel?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
+        resultPanel = null
+    }
+
     private fun removeBubble() {
         bubble?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         bubble = null
@@ -323,6 +380,7 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         selectionView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         selectionView = null
+        removeResultPanel()
         removeBubble()
         virtualDisplay?.release()
         virtualDisplay = null
