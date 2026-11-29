@@ -51,6 +51,9 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
         const val ACTION_STOP_CAPTURE = "com.thara.imagetext.STOP_CAPTURE"
+        const val ACTION_SHOW_BUBBLE = "com.thara.imagetext.SHOW_BUBBLE"
+        private const val PREFS = "ocr_settings"
+        private const val PREF_CAPTURE_ACTIVE = "capture_active"
         private const val NOTIFICATION_ID = 701
         private const val CHANNEL_ID = "screen_ocr_capture"
     }
@@ -73,8 +76,13 @@ class ScreenCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_CAPTURE) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_CAPTURE_ACTIVE, false).apply()
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_SHOW_BUBBLE) {
+            if (projection != null) showFloatingBubble()
+            return if (projection != null) START_STICKY else START_NOT_STICKY
         }
         if (projection != null) return START_STICKY
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -105,6 +113,7 @@ class ScreenCaptureService : Service() {
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_CAPTURE_ACTIVE, true).apply()
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { stopSelf() }
             }, mainHandler)
@@ -189,11 +198,15 @@ class ScreenCaptureService : Service() {
                     params.y = (startY + dy).coerceIn(0, (screenHeight - params.height).coerceAtLeast(0))
                     try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
                     if (!closeZoneVisible) { showCloseTarget(); closeZoneVisible = true }
+                    updateCloseTargetHighlight(params.x + params.width / 2, params.y + params.height / 2)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     hideCloseTarget()
-                    if (moved && event.rawY >= screenHeight - dp(150)) {
+                    val bubbleCenterX = params.x + params.width / 2
+                    val bubbleCenterY = params.y + params.height / 2
+                    val overCloseTarget = bubbleCenterX in (screenWidth / 2 - dp(76))..(screenWidth / 2 + dp(76)) && bubbleCenterY >= screenHeight - dp(125)
+                    if (moved && overCloseTarget) {
                         removeBubble()
                         android.widget.Toast.makeText(this@ScreenCaptureService, "Floating OCR bubble closed. Re-enable it from the app.", android.widget.Toast.LENGTH_SHORT).show()
                     } else if (!moved) showSelectionOverlay()
@@ -227,6 +240,13 @@ class ScreenCaptureService : Service() {
         ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(28) }
         closeTarget = target
         try { windowManager.addView(target, targetParams) } catch (_: Exception) { closeTarget = null }
+    }
+
+    private fun updateCloseTargetHighlight(centerX: Int, centerY: Int) {
+        val target = closeTarget ?: return
+        val overTarget = centerX in (screenWidth / 2 - dp(76))..(screenWidth / 2 + dp(76)) && centerY >= screenHeight - dp(125)
+        target.setBackgroundColor(if (overTarget) 0xFFB91C3A.toInt() else 0xFFE04455.toInt())
+        target.text = if (overTarget) "✓" else "×"
     }
 
     private fun hideCloseTarget() {
@@ -407,9 +427,18 @@ class ScreenCaptureService : Service() {
             }
         }
         val select = Button(this).apply { this.text = "Select all"; setOnClickListener { content.requestFocus(); (content.text as? Spannable)?.let { Selection.selectAll(it) } } }
+        val share = Button(this).apply {
+            this.text = "Share"
+            isEnabled = text.isNotBlank()
+            setOnClickListener {
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+                startActivity(Intent.createChooser(send, "Share extracted text").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
         val done = Button(this).apply { this.text = "Done"; setOnClickListener { removeResultPanel() } }
         actions.addView(copy, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(select, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(share, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(done, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(actions)
         val params = WindowManager.LayoutParams(
@@ -436,6 +465,7 @@ class ScreenCaptureService : Service() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_CAPTURE_ACTIVE, false).apply()
         selectionView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         selectionView = null
         hideCloseTarget()
