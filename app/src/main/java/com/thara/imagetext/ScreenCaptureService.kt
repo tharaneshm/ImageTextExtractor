@@ -50,7 +50,7 @@ class ScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
-        private const val ACTION_STOP = "com.thara.imagetext.STOP_CAPTURE"
+        const val ACTION_STOP_CAPTURE = "com.thara.imagetext.STOP_CAPTURE"
         private const val NOTIFICATION_ID = 701
         private const val CHANNEL_ID = "screen_ocr_capture"
     }
@@ -61,6 +61,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var bubble: TextView? = null
+    private var closeTarget: TextView? = null
     private var selectionView: SelectionOverlayView? = null
     private var resultPanel: View? = null
     private var screenWidth = 0
@@ -71,7 +72,7 @@ class ScreenCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP_CAPTURE) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -149,11 +150,11 @@ class ScreenCaptureService : Service() {
     private fun showFloatingBubble() {
         if (bubble != null) return
         val view = TextView(this).apply {
-            text = "OCR"
-            textSize = 14f
+            text = "T"
+            textSize = 22f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setBackgroundColor(0xEE2457C5.toInt())
+            setBackgroundColor(0xEE5146D8.toInt())
             elevation = 12f
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
@@ -172,6 +173,7 @@ class ScreenCaptureService : Service() {
         var startX = 0
         var startY = 0
         var moved = false
+        var closeZoneVisible = false
         view.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -183,12 +185,18 @@ class ScreenCaptureService : Service() {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(6)) moved = true
-                    params.x = startX + dx; params.y = startY + dy
+                    params.x = (startX + dx).coerceIn(0, (screenWidth - params.width).coerceAtLeast(0))
+                    params.y = (startY + dy).coerceIn(0, (screenHeight - params.height).coerceAtLeast(0))
                     try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
+                    if (!closeZoneVisible) { showCloseTarget(); closeZoneVisible = true }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) showSelectionOverlay()
+                    hideCloseTarget()
+                    if (moved && event.rawY >= screenHeight - dp(150)) {
+                        removeBubble()
+                        android.widget.Toast.makeText(this@ScreenCaptureService, "Floating OCR bubble closed. Re-enable it from the app.", android.widget.Toast.LENGTH_SHORT).show()
+                    } else if (!moved) showSelectionOverlay()
                     true
                 }
                 else -> true
@@ -199,6 +207,31 @@ class ScreenCaptureService : Service() {
             bubble = null
             android.util.Log.e("ScreenCaptureService", "Overlay permission unavailable", error)
         }
+    }
+
+    private fun showCloseTarget() {
+        if (closeTarget != null) return
+        val target = TextView(this).apply {
+            text = "×"
+            textSize = 32f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xFFE04455.toInt())
+            elevation = dp(18).toFloat()
+        }
+        val targetParams = WindowManager.LayoutParams(
+            dp(68), dp(68),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(28) }
+        closeTarget = target
+        try { windowManager.addView(target, targetParams) } catch (_: Exception) { closeTarget = null }
+    }
+
+    private fun hideCloseTarget() {
+        closeTarget?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
+        closeTarget = null
     }
 
     private fun showSelectionOverlay() {
@@ -405,6 +438,7 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         selectionView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         selectionView = null
+        hideCloseTarget()
         removeResultPanel()
         removeBubble()
         virtualDisplay?.release()
