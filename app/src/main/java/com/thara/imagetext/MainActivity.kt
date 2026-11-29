@@ -168,9 +168,12 @@ class MainActivity : Activity() {
         if (incoming == null) return null
         return when (incoming.action) {
             Intent.ACTION_SEND -> {
-                if (Build.VERSION.SDK_INT >= 33) incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                else incoming.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
-            } ?: incoming.clipData?.getItemAt(0)?.uri
+                (if (Build.VERSION.SDK_INT >= 33) {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+                }) ?: incoming.clipData?.getItemAt(0)?.uri
+            }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val items = if (Build.VERSION.SDK_INT >= 33) incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 else incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
